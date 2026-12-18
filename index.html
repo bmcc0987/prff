@@ -1163,6 +1163,37 @@ footer {
 .admin-totals-ref-row span:first-child { font-size: 13px; font-weight: 700; }
 .admin-totals-ref-row span:last-child { font-size: 13px; font-weight: 700; font-family: 'SFMono-Regular', Consolas, monospace; }
 .admin-totals-ref-row.admin-totals-ref-bye span:last-child { font-family: 'Lato', sans-serif; }
+/* Injury Check card — third stacked sidebar panel on the Admin Weekly
+   Player Projections tool (#admin-injury-check-panel), below Matchups. A
+   personal per-team checklist with direct links out to RotoWire's practice
+   report and depth chart for that team, so working through all 32 teams
+   before finalizing a week's projections doesn't mean losing track of which
+   ones are already checked. */
+.admin-injury-progress {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 20px 8px; font-family: 'Lato', sans-serif; font-size: 11px; color: rgba(255,255,255,0.5);
+}
+.admin-injury-reset-btn {
+  background: none; border: none; color: rgba(255,255,255,0.45); font-family: 'Lato', sans-serif;
+  font-size: 10px; font-weight: 700; text-decoration: underline; cursor: pointer; padding: 0;
+}
+.admin-injury-reset-btn:hover { color: #fff; }
+.admin-injury-rows { padding: 2px 20px 14px; max-height: 440px; overflow-y: auto; }
+.admin-injury-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+.admin-injury-row:last-child { border-bottom: none; }
+.admin-injury-check-label { display: flex; align-items: center; gap: 7px; cursor: pointer; flex: 1 1 auto; min-width: 0; }
+.admin-injury-check-label input[type="checkbox"] { flex-shrink: 0; width: 15px; height: 15px; accent-color: #3DB87A; cursor: pointer; }
+.admin-injury-team { font-size: 13px; font-weight: 700; color: #fff; }
+.admin-injury-row.admin-injury-reviewed .admin-injury-team { color: #666; text-decoration: line-through; }
+.admin-injury-links { display: flex; gap: 6px; flex-shrink: 0; }
+.admin-injury-link {
+  font-size: 10px; font-weight: 800; letter-spacing: 0.03em; color: #3DB87A; text-decoration: none;
+  border: 1px solid rgba(61,184,122,0.4); border-radius: 5px; padding: 2px 6px; white-space: nowrap;
+}
+.admin-injury-link:hover { background: rgba(61,184,122,0.15); }
 @media (max-width: 900px) {
   .admin-rankings-body { flex-direction: column; }
   .admin-matchups-panel-wrap { width: 100%; flex: 0 0 auto; position: static; }
@@ -2682,6 +2713,7 @@ footer {
       <div class="admin-matchups-panel-wrap">
         <div id="admin-totals-ref-panel" class="admin-matchups-panel"></div>
         <div id="admin-matchups-panel" class="admin-matchups-panel"></div>
+        <div id="admin-injury-check-panel" class="admin-matchups-panel"></div>
       </div>
       </div>
 
@@ -10540,6 +10572,101 @@ function renderAdminMatchupsPanel(week) {
   panel.innerHTML = html;
 }
 
+// ===========================================================================
+// INJURY CHECK — a personal, per-browser checklist (NOT published/shared
+// data — saved to localStorage, same as the Saved Lineups panel's open/
+// closed preference elsewhere on this page) for working through all 32
+// teams' RotoWire practice reports and depth charts before finalizing a
+// week's Weekly Player Projections. Added because it's easy to lose track
+// of which teams you've already checked for injury/snap-count news
+// partway through a long update session.
+//
+// This never reads anything FROM RotoWire — it only builds direct links to
+// each team's practice report and depth chart pages there (both open in a
+// new tab) and tracks a checkbox per team saying "I've looked at this team
+// for this week." You still do the actual reading/judgment call yourself;
+// this just stops you from losing your place.
+// ===========================================================================
+
+// RotoWire's team depth-chart URLs follow
+// /football/nfl-depth-charts/<team-name-slug>-depth-chart-<abbr>, where the
+// slug is just the full team name, lowercased with spaces (and "49ers"'
+// digits are kept as-is) turned into hyphens — confirmed directly against
+// RotoWire's real pages for every tricky case (multi-word cities, the
+// 49ers' number) before shipping this.
+function rotowireDepthChartSlug(teamName) {
+  return teamName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-+|-+$)/g, '');
+}
+
+function injuryCheckStorageKey(week) {
+  return 'prff_injury_check_week_' + week;
+}
+
+function loadInjuryCheckState(week) {
+  try {
+    return JSON.parse(localStorage.getItem(injuryCheckStorageKey(week)) || '{}');
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveInjuryCheckState(week, state) {
+  try { localStorage.setItem(injuryCheckStorageKey(week), JSON.stringify(state)); } catch (e) {}
+}
+
+function toggleInjuryReviewed(week, abbr, checked) {
+  const state = loadInjuryCheckState(week);
+  if (checked) state[abbr] = Date.now();
+  else delete state[abbr];
+  saveInjuryCheckState(week, state);
+  renderAdminInjuryCheckPanel(week);
+}
+
+function resetInjuryCheckForWeek(week) {
+  if (!confirm('Clear all "reviewed" checkmarks for Week ' + week + '\'s injury check? This is just your personal checklist \u2014 it doesn\'t touch anything published.')) return;
+  saveInjuryCheckState(week, {});
+  renderAdminInjuryCheckPanel(week);
+}
+
+// Renders the Injury Check card (#admin-injury-check-panel) — third
+// stacked sidebar panel on the Admin Weekly Player Projections tool, below
+// Matchups. Each row is one team: a checkbox + abbreviation on the left,
+// and "PR" (practice report) / "DC" (depth chart) links to that team's real
+// RotoWire pages on the right, both opening in a new tab so you never lose
+// your place in the admin table underneath.
+function renderAdminInjuryCheckPanel(week) {
+  const panel = document.getElementById('admin-injury-check-panel');
+  if (!panel) return;
+
+  const teamNames = Object.keys(NFL_TEAM_ABBR).sort((a, b) => NFL_TEAM_ABBR[a].localeCompare(NFL_TEAM_ABBR[b]));
+  const state = loadInjuryCheckState(week);
+  const reviewedCount = teamNames.filter(name => !!state[NFL_TEAM_ABBR[name]]).length;
+
+  const header = '<div class="admin-matchups-header"><span class="admin-matchups-header-title">Injury Check</span><span class="admin-matchups-header-sub">Week ' + (week || '?') + '</span></div>';
+  const progress = '<div class="admin-injury-progress"><span>' + reviewedCount + ' / ' + teamNames.length + ' reviewed</span>' +
+    '<button type="button" class="admin-injury-reset-btn" onclick="resetInjuryCheckForWeek(\'' + week + '\')">Reset</button></div>';
+
+  const rows = teamNames.map(name => {
+    const abbr = NFL_TEAM_ABBR[name];
+    const reviewed = !!state[abbr];
+    const slug = rotowireDepthChartSlug(name);
+    const practiceUrl = 'https://www.rotowire.com/football/practice-report.php?team=' + abbr;
+    const depthUrl = 'https://www.rotowire.com/football/nfl-depth-charts/' + slug + '-depth-chart-' + abbr.toLowerCase();
+    return '<div class="admin-injury-row' + (reviewed ? ' admin-injury-reviewed' : '') + '">' +
+        '<label class="admin-injury-check-label">' +
+          '<input type="checkbox" ' + (reviewed ? 'checked' : '') + ' onchange="toggleInjuryReviewed(\'' + week + '\',\'' + abbr + '\',this.checked)">' +
+          '<span class="admin-injury-team">' + abbr + '</span>' +
+        '</label>' +
+        '<span class="admin-injury-links">' +
+          '<a class="admin-injury-link" href="' + practiceUrl + '" target="_blank" rel="noopener" title="Practice Report (RotoWire)">PR</a>' +
+          '<a class="admin-injury-link" href="' + depthUrl + '" target="_blank" rel="noopener" title="Depth Chart (RotoWire)">DC</a>' +
+        '</span>' +
+      '</div>';
+  }).join('');
+
+  panel.innerHTML = header + progress + '<div class="admin-injury-rows">' + rows + '</div>';
+}
+
 // Renders the full Team Implied Totals card. When matchupsForWeek is
 // passed (non-empty), the card gets a second, right-hand column showing
 // real game pairings — merged into the SAME card, not a separate box.
@@ -11826,6 +11953,7 @@ function autoFillPositionRankings(position, week) {
 async function smartLoadPositionRankings(position, week) {
   renderAdminMatchupsPanel(week);
   renderAdminTotalsRefPanel(week);
+  renderAdminInjuryCheckPanel(week);
   hideDraftStatus('admin-draft-status');
   if (restoreDraftForWeeklyPosition(position, week)) {
     showDraftLoadedStatus('admin-draft-status');
